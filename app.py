@@ -2,20 +2,46 @@ import asyncio
 import re
 from pathlib import Path
 
+import pandas as pd
 import streamlit as st
 
 from team import run_question
 
 
 PROJECT_DIR = Path(__file__).resolve().parent
-CHART_PATH = PROJECT_DIR / "coding" / "chart.png"
+WORK_DIR = PROJECT_DIR / "coding"
+DATA_PATH = WORK_DIR / "data.csv"
+CHART_PATH = WORK_DIR / "chart.png"
 
-st.set_page_config(page_title="Superstore Data Analyzer", layout="wide")
-st.title("Superstore Data Analyzer")
+st.set_page_config(page_title="AutoGen Data Analyzer", layout="wide")
+st.title("AutoGen Data Analyzer")
+
+uploaded_file = st.file_uploader("Upload a CSV or Excel file", type=["csv", "xlsx"])
+
+data_frame = None
+if uploaded_file is not None:
+    try:
+        if uploaded_file.name.lower().endswith(".csv"):
+            try:
+                data_frame = pd.read_csv(uploaded_file, encoding="utf-8")
+            except UnicodeDecodeError:
+                uploaded_file.seek(0)
+                data_frame = pd.read_csv(uploaded_file, encoding="latin-1")
+        else:
+            data_frame = pd.read_excel(uploaded_file)
+
+        WORK_DIR.mkdir(exist_ok=True)
+        data_frame.to_csv(DATA_PATH, index=False, encoding="utf-8")
+
+        st.subheader("Uploaded data")
+        st.write("Columns:", ", ".join(data_frame.columns.astype(str)))
+        st.dataframe(data_frame.head(5), use_container_width=True)
+    except Exception as exc:
+        st.error(str(exc))
 
 question = st.text_area("Ask a question about your data:")
 
-if st.button("Analyze"):
+if st.button("Analyze", disabled=uploaded_file is None or data_frame is None):
     if not question.strip():
         st.error("Please enter a question.")
     else:
@@ -23,7 +49,7 @@ if st.button("Analyze"):
 
         try:
             with st.spinner("Analyzing your data..."):
-                messages = asyncio.run(run_question(question.strip()))
+                messages = asyncio.run(run_question(question.strip(), str(DATA_PATH)))
 
             code = ""
             for message in messages:

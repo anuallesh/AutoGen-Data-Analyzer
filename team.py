@@ -11,8 +11,6 @@ from autogen_ext.code_executors.docker import DockerCommandLineCodeExecutor
 from llm import get_client
 
 
-model_client = get_client()
-
 DATA_FILE = "superstore.csv"
 WORK_DIR = Path("coding")
 
@@ -30,31 +28,46 @@ After you see the output, explain the answer in simple words and end with TERMIN
 Never write TERMINATE in the same message as code."""
 
 
-async def run_question(question):
+async def run_question(question, data_file=DATA_FILE):
     import pandas as pd
 
     WORK_DIR.mkdir(exist_ok=True)
-    name = Path(DATA_FILE).name
-    shutil.copy(DATA_FILE, WORK_DIR / name)
-    columns = ", ".join(pd.read_csv(DATA_FILE, encoding="utf-8", nrows=0).columns)
+    data_path = Path(data_file)
 
-    async with DockerCommandLineCodeExecutor(
-        image="data-analyzer", work_dir=WORK_DIR, timeout=60
-    ) as executor:
-        analyzer = AssistantAgent(
-            "DataAnalyzer",
-            model_client=model_client,
-            system_message=SYSTEM_MESSAGE.format(name=name, columns=columns),
-        )
-        runner = CodeExecutorAgent("CodeExecutor", code_executor=executor)
+    if data_path.suffix.lower() == ".csv":
+        try:
+            df = pd.read_csv(data_path, encoding="utf-8")
+        except UnicodeDecodeError:
+            df = pd.read_csv(data_path, encoding="latin-1")
+    else:
+        df = pd.read_excel(data_path)
 
-        stop = TextMentionTermination(
-            "TERMINATE", sources=["DataAnalyzer"]
-        ) | MaxMessageTermination(8)
-        team = RoundRobinGroupChat([analyzer, runner], termination_condition=stop)
+    name = "data.csv"
+    df.to_csv(WORK_DIR / name, index=False, encoding="utf-8")
+    columns = ", ".join(df.columns.astype(str))
 
-        result = await team.run(task=question)
-        return result.messages
+    model_client = get_client()
+
+    try:
+        async with DockerCommandLineCodeExecutor(
+            image="data-analyzer", work_dir=WORK_DIR, timeout=60
+        ) as executor:
+            analyzer = AssistantAgent(
+                "DataAnalyzer",
+                model_client=model_client,
+                system_message=SYSTEM_MESSAGE.format(name=name, columns=columns),
+            )
+            runner = CodeExecutorAgent("CodeExecutor", code_executor=executor)
+
+            stop = TextMentionTermination(
+                "TERMINATE", sources=["DataAnalyzer"]
+            ) | MaxMessageTermination(8)
+            team = RoundRobinGroupChat([analyzer, runner], termination_condition=stop)
+
+            result = await team.run(task=question)
+            return result.messages
+    finally:
+        await model_client.close()
 
 
 async def main():
