@@ -21,6 +21,10 @@ The CSV file uses UTF-8 encoding.
 Columns: {columns}
 To answer a question, reply with ONE ```python``` code block that uses pandas
 and prints the result. Then wait for the output. Never guess values.
+If the user asks for a chart, write matplotlib code in the ONE ```python``` code block.
+The chart code must call matplotlib.use("Agg") before pyplot is imported or used,
+save the chart as chart.png in the current folder, never call plt.show(),
+and print "Chart saved" at the end of the code.
 If the code fails, fix it and send it again.
 After you see the output, explain the answer in simple words and end with TERMINATE.
 Never write TERMINATE in the same message as code."""
