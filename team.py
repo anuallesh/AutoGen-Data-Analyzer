@@ -30,7 +30,7 @@ After you see the output, explain the answer in simple words and end with TERMIN
 Never write TERMINATE in the same message as code."""
 
 
-async def main():
+async def run_question(question):
     import pandas as pd
 
     WORK_DIR.mkdir(exist_ok=True)
@@ -53,8 +53,16 @@ async def main():
         ) | MaxMessageTermination(8)
         team = RoundRobinGroupChat([analyzer, runner], termination_condition=stop)
 
-        question = input("Ask a question about your data: ")
-        await Console(team.run_stream(task=question))
+        result = await team.run(task=question)
+        return result.messages
+
+
+async def main():
+    question = input("Ask a question about your data: ")
+    messages = await run_question(question)
+
+    for message in messages:
+        print(f"[{message.source}]\n{message.content}")
 
 
 if __name__ == "__main__":
