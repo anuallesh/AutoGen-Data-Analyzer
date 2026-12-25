@@ -1,9 +1,13 @@
 import asyncio
 import re
+from datetime import date
+from io import BytesIO
 from pathlib import Path
 
 import pandas as pd
 import streamlit as st
+from docx import Document
+from docx.shared import Inches
 
 from team import run_question
 
@@ -16,7 +20,65 @@ CHART_PATH = WORK_DIR / "chart.png"
 st.set_page_config(page_title="AutoGen Data Analyzer", layout="wide")
 st.title("AutoGen Data Analyzer")
 
+def add_answer(doc, text):
+    for line in text.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        style = None
+        if line.startswith(("- ", "* ")):
+            style, line = "List Bullet", line[2:]
+        paragraph = doc.add_paragraph(style=style)
+        for i, part in enumerate(line.split("**")):
+            paragraph.add_run(part.replace("`", "")).bold = i % 2 == 1
+
+
+for key, default in {
+    "question": "",
+    "final_answer": "",
+    "chart_bytes": None,
+    "dataset_name": "",
+    "generated_code": "",
+    "code_output": "",
+}.items():
+    if key not in st.session_state:
+        st.session_state[key] = default
+
+
+def create_word_report(question, answer, dataset_name, chart_bytes):
+    document = Document()
+    document.add_heading("AutoGen Data Analyzer Report", level=1)
+    document.add_paragraph(f"Date: {date.today().isoformat()}")
+    document.add_paragraph(f"Dataset: {dataset_name}")
+
+    document.add_heading("Question", level=2)
+    document.add_paragraph(question)
+
+    document.add_heading("Answer", level=2)
+    add_answer(document, answer)
+
+    if chart_bytes:
+        document.add_heading("Chart", level=2)
+        document.add_picture(BytesIO(chart_bytes), width=Inches(6))
+
+    output = BytesIO()
+    document.save(output)
+    return output.getvalue()
+
+
 uploaded_file = st.file_uploader("Upload a CSV or Excel file", type=["csv", "xlsx"])
+
+if uploaded_file is not None:
+    upload_id = (uploaded_file.name, uploaded_file.size)
+    if st.session_state.get("_last_upload_id") != upload_id:
+        st.session_state["_last_upload_id"] = upload_id
+        st.session_state["question"] = ""
+        st.session_state["final_answer"] = ""
+        st.session_state["chart_bytes"] = None
+        st.session_state["dataset_name"] = ""
+        st.session_state["generated_code"] = ""
+        st.session_state["code_output"] = ""
+        CHART_PATH.unlink(missing_ok=True)
 
 data_frame = None
 if uploaded_file is not None:
@@ -39,7 +101,11 @@ if uploaded_file is not None:
     except Exception as exc:
         st.error(str(exc))
 
-question = st.text_area("Ask a question about your data:")
+question = st.text_area(
+    "Ask a question about your data:",
+    value=st.session_state["question"],
+)
+st.session_state["question"] = question
 
 if st.button("Analyze", disabled=uploaded_file is None or data_frame is None):
     if not question.strip():
@@ -84,22 +150,45 @@ if st.button("Analyze", disabled=uploaded_file is None or data_frame is None):
             if not final_answer:
                 final_answer = "The analysis finished, but no final answer was produced."
 
-            st.subheader("Final answer")
-            st.write(final_answer)
+            chart_bytes = CHART_PATH.read_bytes() if CHART_PATH.is_file() else None
 
-            with st.expander("Generated code and output"):
-                if code:
-                    st.markdown("**Generated code**")
-                    st.code(code, language="python")
-                else:
-                    st.write("No Python code was generated.")
-
-                st.markdown("**Output**")
-                st.text(output if output else "No code output was produced.")
-
-            if CHART_PATH.is_file():
-                st.subheader("Chart")
-                st.image(str(CHART_PATH), caption="chart.png")
+            st.session_state["question"] = question.strip()
+            st.session_state["final_answer"] = final_answer
+            st.session_state["chart_bytes"] = chart_bytes
+            st.session_state["dataset_name"] = uploaded_file.name
+            st.session_state["generated_code"] = code
+            st.session_state["code_output"] = output
 
         except Exception as exc:
             st.error(str(exc))
+
+if st.session_state["final_answer"]:
+    st.subheader("Final answer")
+    st.write(st.session_state["final_answer"])
+
+    with st.expander("Generated code and output"):
+        if st.session_state["generated_code"]:
+            st.markdown("**Generated code**")
+            st.code(st.session_state["generated_code"], language="python")
+        else:
+            st.write("No Python code was generated.")
+
+        st.markdown("**Output**")
+        st.text(st.session_state["code_output"] or "No code output was produced.")
+
+    if st.session_state["chart_bytes"]:
+        st.subheader("Chart")
+        st.image(st.session_state["chart_bytes"], caption="chart.png")
+
+    report = create_word_report(
+        st.session_state["question"],
+        st.session_state["final_answer"],
+        st.session_state["dataset_name"] or "data.csv",
+        st.session_state["chart_bytes"],
+    )
+    st.download_button(
+        "Download report",
+        data=report,
+        file_name="analysis_report.docx",
+        mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    )
