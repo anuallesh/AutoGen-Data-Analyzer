@@ -1,0 +1,8 @@
+import pandas as pd
+
+df = pd.read_csv("superstore.csv")
+sales_by_category = df.groupby("Category")["Sales"].sum()
+highest_category = sales_by_category.idxmax()
+highest_sales = sales_by_category.max()
+
+print(f"{highest_category}: {highest_sales}")

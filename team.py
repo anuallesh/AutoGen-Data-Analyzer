@@ -1,0 +1,57 @@
+import asyncio
+import shutil
+from pathlib import Path
+
+from autogen_agentchat.agents import AssistantAgent, CodeExecutorAgent
+from autogen_agentchat.conditions import MaxMessageTermination, TextMentionTermination
+from autogen_agentchat.teams import RoundRobinGroupChat
+from autogen_agentchat.ui import Console
+from autogen_ext.code_executors.docker import DockerCommandLineCodeExecutor
+
+from llm import get_client
+
+
+model_client = get_client()
+
+DATA_FILE = "superstore.csv"
+WORK_DIR = Path("coding")
+
+SYSTEM_MESSAGE = """You are a data analyst. The data is in the file {name}.
+The CSV file uses UTF-8 encoding.
+Columns: {columns}
+To answer a question, reply with ONE ```python``` code block that uses pandas
+and prints the result. Then wait for the output. Never guess values.
+If the code fails, fix it and send it again.
+After you see the output, explain the answer in simple words and end with TERMINATE.
+Never write TERMINATE in the same message as code."""
+
+
+async def main():
+    import pandas as pd
+
+    WORK_DIR.mkdir(exist_ok=True)
+    name = Path(DATA_FILE).name
+    shutil.copy(DATA_FILE, WORK_DIR / name)
+    columns = ", ".join(pd.read_csv(DATA_FILE, encoding="utf-8", nrows=0).columns)
+
+    async with DockerCommandLineCodeExecutor(
+        image="data-analyzer", work_dir=WORK_DIR, timeout=60
+    ) as executor:
+        analyzer = AssistantAgent(
+            "DataAnalyzer",
+            model_client=model_client,
+            system_message=SYSTEM_MESSAGE.format(name=name, columns=columns),
+        )
+        runner = CodeExecutorAgent("CodeExecutor", code_executor=executor)
+
+        stop = TextMentionTermination(
+            "TERMINATE", sources=["DataAnalyzer"]
+        ) | MaxMessageTermination(8)
+        team = RoundRobinGroupChat([analyzer, runner], termination_condition=stop)
+
+        question = input("Ask a question about your data: ")
+        await Console(team.run_stream(task=question))
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
