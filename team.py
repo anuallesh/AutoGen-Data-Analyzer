@@ -23,6 +23,11 @@ If the user asks for a chart, write matplotlib code in the ONE ```python``` code
 The chart code must call matplotlib.use("Agg") before pyplot is imported or used,
 save the chart as chart.png in the current folder, never call plt.show(),
 and print "Chart saved" at the end of the code.
+For a forecast, do not write your own model. Reply with a python code
+block that runs: from forecast import forecast, then
+forecast(FILE, DATE_COLUMN, SALES_COLUMN) using the real file and column
+names. Then report both error values and the 12 forecast values exactly as
+printed. Never name a method other than linear regression.
 If the code fails, fix it and send it again.
 After you see the output, explain the answer in simple words and end with TERMINATE.
 Never write TERMINATE in the same message as code."""
@@ -32,6 +37,7 @@ async def run_question(question, data_file=DATA_FILE):
     import pandas as pd
 
     WORK_DIR.mkdir(exist_ok=True)
+    shutil.copy(Path(__file__).resolve().with_name("forecast.py"), WORK_DIR / "forecast.py")
     data_path = Path(data_file)
 
     if data_path.suffix.lower() == ".csv":
