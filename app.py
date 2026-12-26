@@ -41,6 +41,7 @@ for key, default in {
     "chart_bytes": None,
     "chart_data": None,
     "cleaning_report": "",
+    "findings": "",
     "run_id": 0,
     "dataset_name": "",
     "generated_code": "",
@@ -50,7 +51,7 @@ for key, default in {
         st.session_state[key] = default
 
 
-def create_word_report(question, answer, dataset_name, chart_bytes):
+def create_word_report(question, answer, dataset_name, chart_bytes, findings=""):
     document = Document()
     document.add_heading("AutoGen Data Analyzer Report", level=1)
     document.add_paragraph(f"Date: {date.today().isoformat()}")
@@ -61,6 +62,10 @@ def create_word_report(question, answer, dataset_name, chart_bytes):
 
     document.add_heading("Answer", level=2)
     add_answer(document, answer)
+
+    if findings:
+        document.add_heading("Key findings", level=2)
+        add_answer(document, findings)
 
     if chart_bytes:
         document.add_heading("Chart", level=2)
@@ -82,6 +87,7 @@ if uploaded_file is not None:
         st.session_state["chart_bytes"] = None
         st.session_state["chart_data"] = None
         st.session_state["cleaning_report"] = ""
+        st.session_state["findings"] = ""
         st.session_state["dataset_name"] = ""
         st.session_state["generated_code"] = ""
         st.session_state["code_output"] = ""
@@ -165,6 +171,11 @@ if st.button("Analyze", disabled=uploaded_file is None or data_frame is None):
                 chart_data = pd.read_csv(CHART_DATA_PATH)
 
             st.session_state["chart_data"] = chart_data
+            st.session_state["findings"] = "\n".join(
+                str(message.content)
+                for message in messages
+                if getattr(message, "source", "") == "ReportGenerator"
+            ).strip()
             st.session_state["cleaning_report"] = "\n".join(
                 str(message.content)
                 for message in messages
@@ -184,6 +195,10 @@ if st.button("Analyze", disabled=uploaded_file is None or data_frame is None):
 if st.session_state["final_answer"]:
     st.subheader("Final answer")
     st.write(st.session_state["final_answer"])
+
+    if st.session_state["findings"]:
+        st.subheader("Key findings")
+        st.markdown(st.session_state["findings"].replace("$", "\\$"))
 
     if st.session_state["cleaning_report"]:
         with st.expander("Data cleaning"):
@@ -211,6 +226,7 @@ if st.session_state["final_answer"]:
         st.session_state["final_answer"],
         st.session_state["dataset_name"] or "data.csv",
         chart_image,
+        st.session_state["findings"],
     )
     st.download_button(
         "Download report",

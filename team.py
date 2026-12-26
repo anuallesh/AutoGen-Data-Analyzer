@@ -43,6 +43,34 @@ After you see the output, explain the answer in simple words and end with TERMIN
 In your final explanation, never mention file names such as chart.png.
 Never write TERMINATE in the same message as code."""
 
+REPORT_MESSAGE = """You write the key findings for a data report.
+You get a question, the code output and the analyst's answer.
+Reply with exactly 3 short bullet points, each starting with "- ".
+Use only facts and numbers that appear in the text you are given.
+Do not guess causes. If there is little to say, give fewer bullets.Do not repeat the answer line by line. Say which value is highest, which is
+lowest and how they rank. Do not calculate new numbers."""
+
+
+async def write_findings(model_client, question, messages):
+    """Agent 4: ReportGenerator. Returns its message, or None."""
+    output = "\n".join(str(m.content) for m in messages if m.source == "CodeExecutor")
+    answers = [str(m.content) for m in messages if m.source == "DataAnalyzer"]
+    if not output or not answers:
+        return None
+
+    reporter = AssistantAgent(
+        "ReportGenerator", model_client=model_client, system_message=REPORT_MESSAGE
+    )
+    task = f"Question: {question}\n\nCode output:\n{output}\n\nAnswer:\n{answers[-1]}"
+    try:
+        response = await reporter.on_messages(
+            [TextMessage(content=task, source="user")], CancellationToken()
+        )
+    except Exception as exc:  # keep the answer even if this extra call fails
+        print(f"ReportGenerator failed: {exc}")
+        return None
+    return response.chat_message
+
 
 async def run_question(question, data_file=DATA_FILE):
     import pandas as pd
@@ -93,7 +121,9 @@ async def run_question(question, data_file=DATA_FILE):
             team = RoundRobinGroupChat([analyzer, runner], termination_condition=stop)
 
             result = await team.run(task=question)
-            return [cleaning, *result.messages]
+            findings = await write_findings(model_client, question, result.messages)
+            extra = [findings] if findings else []
+            return [cleaning, *result.messages, *extra]
         finally:
             await model_client.close()
 
