@@ -9,6 +9,7 @@ import streamlit as st
 from docx import Document
 from docx.shared import Inches
 
+from chart_editor import edit_chart
 from team import run_question
 
 
@@ -16,6 +17,7 @@ PROJECT_DIR = Path(__file__).resolve().parent
 WORK_DIR = PROJECT_DIR / "coding"
 DATA_PATH = WORK_DIR / "data.csv"
 CHART_PATH = WORK_DIR / "chart.png"
+CHART_DATA_PATH = WORK_DIR / "chart_data.csv"
 
 st.set_page_config(page_title="AutoGen Data Analyzer", layout="wide")
 st.title("AutoGen Data Analyzer")
@@ -37,6 +39,8 @@ for key, default in {
     "question": "",
     "final_answer": "",
     "chart_bytes": None,
+    "chart_data": None,
+    "run_id": 0,
     "dataset_name": "",
     "generated_code": "",
     "code_output": "",
@@ -75,6 +79,7 @@ if uploaded_file is not None:
         st.session_state["question"] = ""
         st.session_state["final_answer"] = ""
         st.session_state["chart_bytes"] = None
+        st.session_state["chart_data"] = None
         st.session_state["dataset_name"] = ""
         st.session_state["generated_code"] = ""
         st.session_state["code_output"] = ""
@@ -112,6 +117,7 @@ if st.button("Analyze", disabled=uploaded_file is None or data_frame is None):
         st.error("Please enter a question.")
     else:
         CHART_PATH.unlink(missing_ok=True)
+        CHART_DATA_PATH.unlink(missing_ok=True)
 
         try:
             with st.spinner("Analyzing your data..."):
@@ -152,6 +158,12 @@ if st.button("Analyze", disabled=uploaded_file is None or data_frame is None):
 
             chart_bytes = CHART_PATH.read_bytes() if CHART_PATH.is_file() else None
 
+            chart_data = None
+            if chart_bytes and CHART_DATA_PATH.is_file():
+                chart_data = pd.read_csv(CHART_DATA_PATH)
+
+            st.session_state["chart_data"] = chart_data
+            st.session_state["run_id"] += 1
             st.session_state["question"] = question.strip()
             st.session_state["final_answer"] = final_answer
             st.session_state["chart_bytes"] = chart_bytes
@@ -176,15 +188,18 @@ if st.session_state["final_answer"]:
         st.markdown("**Output**")
         st.text(st.session_state["code_output"] or "No code output was produced.")
 
-    if st.session_state["chart_bytes"]:
+    chart_image = st.session_state["chart_bytes"]
+    if chart_image:
         st.subheader("Chart")
-        st.image(st.session_state["chart_bytes"], caption="chart.png")
+        chart_image = edit_chart(
+            st.session_state["chart_data"], chart_image, st.session_state["run_id"]
+        )
 
     report = create_word_report(
         st.session_state["question"],
         st.session_state["final_answer"],
         st.session_state["dataset_name"] or "data.csv",
-        st.session_state["chart_bytes"],
+        chart_image,
     )
     st.download_button(
         "Download report",

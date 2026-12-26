@@ -23,6 +23,9 @@ If the user asks for a chart, write matplotlib code in the ONE ```python``` code
 The chart code must call matplotlib.use("Agg") before pyplot is imported or used,
 save the chart as chart.png in the current folder, never call plt.show(),
 and print "Chart saved" at the end of the code.
+Whenever you save chart.png, also save the plotted numbers to
+chart_data.csv with to_csv(index=False). The first column must be the x
+values and the other columns must be numbers.
 For a forecast, do not write your own model. Reply with a python code
 block that runs: from forecast import forecast, then
 forecast(FILE, DATE_COLUMN, SALES_COLUMN) using the real file and column

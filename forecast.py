@@ -54,6 +54,12 @@ def forecast(path, date_col, sales_col):
     for month, value in predicted.items():
         print(f"{month:%b %Y}: {value:,.2f}")
 
+    # Save the plotted numbers so the app can redraw the chart
+    table = pd.concat([monthly.rename("Past sales"), predicted.rename("Forecast")], axis=1)
+    table.index = table.index.strftime("%Y-%m-%d")
+    table.index.name = "Month"
+    table.reset_index().to_csv("chart_data.csv", index=False)
+
     plt.figure(figsize=(10, 5))
     plt.plot(monthly.index, monthly.values, label="Past sales")
     plt.plot(predicted.index, predicted.values, "--", label="Forecast")
