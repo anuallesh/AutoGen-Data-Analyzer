@@ -40,6 +40,7 @@ for key, default in {
     "final_answer": "",
     "chart_bytes": None,
     "chart_data": None,
+    "cleaning_report": "",
     "run_id": 0,
     "dataset_name": "",
     "generated_code": "",
@@ -80,6 +81,7 @@ if uploaded_file is not None:
         st.session_state["final_answer"] = ""
         st.session_state["chart_bytes"] = None
         st.session_state["chart_data"] = None
+        st.session_state["cleaning_report"] = ""
         st.session_state["dataset_name"] = ""
         st.session_state["generated_code"] = ""
         st.session_state["code_output"] = ""
@@ -163,6 +165,11 @@ if st.button("Analyze", disabled=uploaded_file is None or data_frame is None):
                 chart_data = pd.read_csv(CHART_DATA_PATH)
 
             st.session_state["chart_data"] = chart_data
+            st.session_state["cleaning_report"] = "\n".join(
+                str(message.content)
+                for message in messages
+                if getattr(message, "source", "") == "DataCleaner"
+            ).strip()
             st.session_state["run_id"] += 1
             st.session_state["question"] = question.strip()
             st.session_state["final_answer"] = final_answer
@@ -177,6 +184,10 @@ if st.button("Analyze", disabled=uploaded_file is None or data_frame is None):
 if st.session_state["final_answer"]:
     st.subheader("Final answer")
     st.write(st.session_state["final_answer"])
+
+    if st.session_state["cleaning_report"]:
+        with st.expander("Data cleaning"):
+            st.text(st.session_state["cleaning_report"])
 
     with st.expander("Generated code and output"):
         if st.session_state["generated_code"]:

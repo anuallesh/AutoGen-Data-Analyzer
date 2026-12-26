@@ -4,8 +4,9 @@ from pathlib import Path
 
 from autogen_agentchat.agents import AssistantAgent, CodeExecutorAgent
 from autogen_agentchat.conditions import MaxMessageTermination, TextMentionTermination
+from autogen_agentchat.messages import TextMessage
 from autogen_agentchat.teams import RoundRobinGroupChat
-from autogen_agentchat.ui import Console
+from autogen_core import CancellationToken
 from autogen_ext.code_executors.docker import DockerCommandLineCodeExecutor
 
 from llm import get_client
@@ -13,6 +14,12 @@ from llm import get_client
 
 DATA_FILE = "superstore.csv"
 WORK_DIR = Path("coding")
+
+# The DataCleaner agent always runs this code
+CLEANING_TASK = """```python
+from clean import clean
+clean("data.csv")
+```"""
 
 SYSTEM_MESSAGE = """You are a data analyst. The data is in the file {name}.
 The CSV file uses UTF-8 encoding.
@@ -33,6 +40,7 @@ names. Then report both error values and the 12 forecast values exactly as
 printed. Never name a method other than linear regression.
 If the code fails, fix it and send it again.
 After you see the output, explain the answer in simple words and end with TERMINATE.
+In your final explanation, never mention file names such as chart.png.
 Never write TERMINATE in the same message as code."""
 
 
@@ -40,7 +48,8 @@ async def run_question(question, data_file=DATA_FILE):
     import pandas as pd
 
     WORK_DIR.mkdir(exist_ok=True)
-    shutil.copy(Path(__file__).resolve().with_name("forecast.py"), WORK_DIR / "forecast.py")
+    for script in ("clean.py", "forecast.py"):
+        shutil.copy(Path(__file__).resolve().with_name(script), WORK_DIR / script)
     data_path = Path(data_file)
 
     if data_path.suffix.lower() == ".csv":
@@ -51,16 +60,26 @@ async def run_question(question, data_file=DATA_FILE):
     else:
         df = pd.read_excel(data_path)
 
-    name = "data.csv"
-    df.to_csv(WORK_DIR / name, index=False, encoding="utf-8")
-    columns = ", ".join(df.columns.astype(str))
+    df.to_csv(WORK_DIR / "data.csv", index=False, encoding="utf-8")
+    name = "cleaned.csv"
+    (WORK_DIR / name).unlink(missing_ok=True)  # never reuse an old file
 
-    model_client = get_client()
+    async with DockerCommandLineCodeExecutor(
+        image="data-analyzer", work_dir=WORK_DIR, timeout=60
+    ) as executor:
+        # Agent 1: DataCleaner (fixed rules, no Gemini call)
+        cleaner = CodeExecutorAgent("DataCleaner", code_executor=executor)
+        response = await cleaner.on_messages(
+            [TextMessage(content=CLEANING_TASK, source="user")], CancellationToken()
+        )
+        cleaning = response.chat_message
+        if not (WORK_DIR / name).is_file():
+            raise RuntimeError(f"Data cleaning failed:\n{cleaning.content}")
+        columns = ", ".join(pd.read_csv(WORK_DIR / name, nrows=0).columns)
 
-    try:
-        async with DockerCommandLineCodeExecutor(
-            image="data-analyzer", work_dir=WORK_DIR, timeout=60
-        ) as executor:
+        # Agents 2 and 3: DataAnalyzer and CodeExecutor
+        model_client = get_client()
+        try:
             analyzer = AssistantAgent(
                 "DataAnalyzer",
                 model_client=model_client,
@@ -74,9 +93,9 @@ async def run_question(question, data_file=DATA_FILE):
             team = RoundRobinGroupChat([analyzer, runner], termination_condition=stop)
 
             result = await team.run(task=question)
-            return result.messages
-    finally:
-        await model_client.close()
+            return [cleaning, *result.messages]
+        finally:
+            await model_client.close()
 
 
 async def main():
