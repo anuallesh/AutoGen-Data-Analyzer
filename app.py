@@ -42,6 +42,8 @@ for key, default in {
     "chart_data": None,
     "cleaning_report": "",
     "findings": "",
+    "chart_request": "",
+    "raw_data": None,
     "run_id": 0,
     "dataset_name": "",
     "generated_code": "",
@@ -171,6 +173,11 @@ if st.button("Analyze", disabled=uploaded_file is None or data_frame is None):
                 chart_data = pd.read_csv(CHART_DATA_PATH)
 
             st.session_state["chart_data"] = chart_data
+            st.session_state["chart_request"] = question.strip()
+            cleaned_path = WORK_DIR / "cleaned.csv"
+            st.session_state["raw_data"] = (
+                pd.read_csv(cleaned_path) if cleaned_path.is_file() else None
+            )
             st.session_state["findings"] = "\n".join(
                 str(message.content)
                 for message in messages
@@ -218,7 +225,9 @@ if st.session_state["final_answer"]:
     if chart_image:
         st.subheader("Chart")
         chart_image = edit_chart(
-            st.session_state["chart_data"], chart_image, st.session_state["run_id"]
+            st.session_state["chart_data"], chart_image, st.session_state["run_id"],
+            st.session_state["chart_request"],
+            st.session_state["raw_data"],
         )
 
     report = create_word_report(
