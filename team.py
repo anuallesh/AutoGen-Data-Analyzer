@@ -40,7 +40,9 @@ names. Then report both error values and the 12 forecast values exactly as
 printed. Never name a method other than linear regression.
 If the code fails, fix it and send it again.
 After you see the output, explain the answer in simple words and end with TERMINATE.
-In your final explanation, never mention file names such as chart.png.
+In your final explanation,For chart requests, also print key numbers from the plotted data, such as
+the lowest and highest values. In the final answer, describe what the data
+shows using those numbers. Do not say the chart was created or saved. never mention file names such as chart.png.
 Never write TERMINATE in the same message as code."""
 
 REPORT_MESSAGE = """You write the key findings for a data report.
@@ -48,7 +50,7 @@ You get a question, the code output and the analyst's answer.
 Reply with exactly 3 short bullet points, each starting with "- ".
 Use only facts and numbers that appear in the text you are given.
 Do not guess causes. If there is little to say, give fewer bullets.Do not repeat the answer line by line. Say which value is highest, which is
-lowest and how they rank. Do not calculate new numbers."""
+lowest and how they rank. Do not calculate new numbers.Do not repeat the answer or mention that a chart was created or saved."""
 
 
 async def write_findings(model_client, question, messages):
