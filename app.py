@@ -10,6 +10,7 @@ from docx import Document
 from docx.shared import Inches
 
 from chart_editor import edit_chart
+from pdf_loader import load_pdf
 from team import run_question
 
 
@@ -78,7 +79,7 @@ def create_word_report(question, answer, dataset_name, chart_bytes, findings="")
     return output.getvalue()
 
 
-uploaded_file = st.file_uploader("Upload a CSV or Excel file", type=["csv", "xlsx"])
+uploaded_file = st.file_uploader("Upload a CSV, Excel or PDF file", type=["csv", "xlsx", "pdf"])
 
 if uploaded_file is not None:
     upload_id = (uploaded_file.name, uploaded_file.size)
@@ -104,6 +105,8 @@ if uploaded_file is not None:
             except UnicodeDecodeError:
                 uploaded_file.seek(0)
                 data_frame = pd.read_csv(uploaded_file, encoding="latin-1")
+        elif uploaded_file.name.lower().endswith(".pdf"):
+            data_frame = load_pdf(uploaded_file)
         else:
             data_frame = pd.read_excel(uploaded_file)
 

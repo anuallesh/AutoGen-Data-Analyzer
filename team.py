@@ -43,7 +43,7 @@ After you see the output, explain the answer in simple words and end with TERMIN
 In your final explanation,For chart requests, also print key numbers from the plotted data, such as
 the lowest and highest values. In the final answer, describe what the data
 shows using those numbers. Do not say the chart was created or saved. never mention file names such as chart.png.
-Never write TERMINATE in the same message as code."""
+Do not add a currency symbol unless the data itself shows one.Never write TERMINATE in the same message as code."""
 
 REPORT_MESSAGE = """You write the key findings for a data report.
 You get a question, the code output and the analyst's answer.
