@@ -80,9 +80,15 @@ streamlit run app.py
 - What is the highest salary, and how many years of experience does that person have?
 
 ## Screenshots
-![Pie chart of sales by category](screenshots/pie_chart.png)
-![Answer from an uploaded salary file](screenshots/salary_answer.png)
-![12-month sales forecast](screenshots/forecast.png)
+![Pie chart of sales by category]
+<img width="1740" height="550" alt="pie_chart" src="https://github.com/user-attachments/assets/50c47b1d-ddd2-4480-8a6c-cbeaa078dd17" />
+
+![Answer from an uploaded salary file]
+<img width="1740" height="785" alt="salary_answer" src="https://github.com/user-attachments/assets/fdb26151-dd99-4793-a08a-c75cefd33ea5" />
+
+![12-month sales forecast]
+
+<img width="1740" height="500" alt="forecast" src="https://github.com/user-attachments/assets/7de4957d-1a80-481f-865c-aa8f4c6b7eb4" />
 
 ## Limitations
 - PDF support reads only tables with borders. Scanned pages and plain text are not supported.
