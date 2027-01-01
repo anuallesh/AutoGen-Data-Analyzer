@@ -1,4 +1,5 @@
 import asyncio
+import re
 import shutil
 from pathlib import Path
 
@@ -9,54 +10,93 @@ from autogen_agentchat.teams import RoundRobinGroupChat
 from autogen_core import CancellationToken
 from autogen_ext.code_executors.docker import DockerCommandLineCodeExecutor
 
+from data_loader import DataLoaderAgent
 from llm import get_client
 
 
 DATA_FILE = "superstore.csv"
 WORK_DIR = Path("coding")
+SCRIPTS = ("clean.py", "features.py", "forecast.py", "predict.py")
+SPECIALISTS = ("DataAnalyzer", "Predictor", "Visualizer")
 
-# The DataCleaner agent always runs this code
+# The DataCleaner and FeatureEngineer agents always run this code
 CLEANING_TASK = """```python
 from clean import clean
 clean("data.csv")
 ```"""
 
-SYSTEM_MESSAGE = """You are a data analyst. The data is in the file {name}.
+FEATURE_TASK = """```python
+from features import add_features
+add_features("cleaned.csv")
+```"""
+
+COMMON_MESSAGE = """The data is in the file {name}.
 The CSV file uses UTF-8 encoding.
 Columns: {columns}
-To answer a question, reply with ONE ```python``` code block that uses pandas
-and prints the result. Then wait for the output. Never guess values.
-If the user asks for a chart, write matplotlib code in the ONE ```python``` code block.
-The chart code must call matplotlib.use("Agg") before pyplot is imported or used,
+Reply with ONE ```python``` code block that prints the result.
+Then wait for the output. Never guess values.
+If the code fails, fix it and send it again.
+After you see the output, explain the answer in simple words and end with TERMINATE.
+In your final explanation, never mention file names such as chart.png.
+Do not add a currency symbol unless the data itself shows one.
+Never write TERMINATE in the same message as code."""
+
+CHART_RULES = """The chart code must call matplotlib.use("Agg") before pyplot is imported or used,
 save the chart as chart.png in the current folder, never call plt.show(),
 and print "Chart saved" at the end of the code.
 Whenever you save chart.png, also save the plotted numbers to
 chart_data.csv with to_csv(index=False). The first column must be the x
 values and the other columns must be numbers.
-For a forecast, do not write your own model. Reply with a python code
-block that runs: from forecast import forecast, then
-forecast(FILE, DATE_COLUMN, SALES_COLUMN) using the real file and column
-names. Then report both error values and the 12 forecast values exactly as
-printed. Never name a method other than linear regression.
-If the code fails, fix it and send it again.
-After you see the output, explain the answer in simple words and end with TERMINATE.
-In your final explanation,For chart requests, also print key numbers from the plotted data, such as
-the lowest and highest values. In the final answer, describe what the data
-shows using those numbers. Do not say the chart was created or saved. never mention file names such as chart.png.
-Do not add a currency symbol unless the data itself shows one.Never write TERMINATE in the same message as code."""
+Also print key numbers from the plotted data, such as the lowest and highest
+values. In the final answer, describe what the data shows using those numbers.
+Do not say the chart was created or saved."""
+
+ROLE_MESSAGES = {
+    "DataAnalyzer": """You are a data analyst. Answer the question with pandas code.""",
+    "Visualizer": """You are a data visualization expert. Answer the question
+with one matplotlib chart that suits the data.
+""" + CHART_RULES,
+    "Predictor": """You predict values. Do not write your own model.
+For a forecast of future months, run:
+from forecast import forecast
+forecast(FILE, DATE_COLUMN, SALES_COLUMN)
+Then report both error values and the 12 forecast values exactly as printed.
+To predict a number for given inputs (for example salary for 12 years), run:
+from predict import predict
+predict(FILE, TARGET_COLUMN, {{INPUT_COLUMN: value}})
+Then report the prediction, both error values and every warning as printed.
+Use the real file and column names. The only method is linear regression.
+If the question is not about prediction, answer it with pandas code.""",
+}
+
+def choose_specialist(question):
+    """Pick the agent for the question using keywords (no Gemini call)."""
+    q = question.lower()
+    if re.search(
+        r"\b(forecast\w*|predict\w*|estimat\w*|future|"
+        r"next (\d+ )?(month|quarter|year)s?)\b", q
+    ):
+        return "Predictor"
+    if re.search(
+        r"\b(charts?|plots?|graphs?|histogram|heat ?map|visuali[sz]\w*|"
+        r"scatter|pie|donut|doughnut)\b", q
+    ):
+        return "Visualizer"
+    return "DataAnalyzer"
+
 
 REPORT_MESSAGE = """You write the key findings for a data report.
 You get a question, the code output and the analyst's answer.
 Reply with exactly 3 short bullet points, each starting with "- ".
 Use only facts and numbers that appear in the text you are given.
-Do not guess causes. If there is little to say, give fewer bullets.Do not repeat the answer line by line. Say which value is highest, which is
-lowest and how they rank. Do not calculate new numbers.Do not repeat the answer or mention that a chart was created or saved."""
+Do not guess causes. If there is little to say, give fewer bullets.
+Do not repeat the answer or mention that a chart was created or saved."""
 
 
 async def write_findings(model_client, question, messages):
-    """Agent 4: ReportGenerator. Returns its message, or None."""
+    """ReportGenerator agent. Returns its message, or None."""
     output = "\n".join(str(m.content) for m in messages if m.source == "CodeExecutor")
-    answers = [str(m.content) for m in messages if m.source == "DataAnalyzer"]
+    answers = [str(m.content) for m in messages if m.source in SPECIALISTS]
     if not output or not answers:
         return None
 
@@ -78,54 +118,61 @@ async def run_question(question, data_file=DATA_FILE):
     import pandas as pd
 
     WORK_DIR.mkdir(exist_ok=True)
-    for script in ("clean.py", "forecast.py"):
+    for script in SCRIPTS:
         shutil.copy(Path(__file__).resolve().with_name(script), WORK_DIR / script)
-    data_path = Path(data_file)
+    for old in ("data.csv", "cleaned.csv", "features.csv"):  # never reuse old files
+        (WORK_DIR / old).unlink(missing_ok=True)
 
-    if data_path.suffix.lower() == ".csv":
-        try:
-            df = pd.read_csv(data_path, encoding="utf-8")
-        except UnicodeDecodeError:
-            df = pd.read_csv(data_path, encoding="latin-1")
-    else:
-        df = pd.read_excel(data_path)
+    start = [TextMessage(content="Load the file.", source="user")]
 
-    df.to_csv(WORK_DIR / "data.csv", index=False, encoding="utf-8")
-    name = "cleaned.csv"
-    (WORK_DIR / name).unlink(missing_ok=True)  # never reuse an old file
+    # Agent 1: DataLoader (fixed rules)
+    loader = DataLoaderAgent(data_file, WORK_DIR / "data.csv")
+    loading = (await loader.on_messages(start, CancellationToken())).chat_message
 
     async with DockerCommandLineCodeExecutor(
         image="data-analyzer", work_dir=WORK_DIR, timeout=60
     ) as executor:
-        # Agent 1: DataCleaner (fixed rules, no Gemini call)
-        cleaner = CodeExecutorAgent("DataCleaner", code_executor=executor)
-        response = await cleaner.on_messages(
-            [TextMessage(content=CLEANING_TASK, source="user")], CancellationToken()
-        )
-        cleaning = response.chat_message
-        if not (WORK_DIR / name).is_file():
-            raise RuntimeError(f"Data cleaning failed:\n{cleaning.content}")
+
+        async def run_fixed(agent_name, task, output):
+            agent = CodeExecutorAgent(agent_name, code_executor=executor)
+            response = await agent.on_messages(
+                [TextMessage(content=task, source="user")], CancellationToken()
+            )
+            if not (WORK_DIR / output).is_file():
+                raise RuntimeError(
+                    f"{agent_name} failed:\n{response.chat_message.content}"
+                )
+            return response.chat_message
+
+        # Agents 2 and 3: DataCleaner and FeatureEngineer (fixed rules)
+        cleaning = await run_fixed("DataCleaner", CLEANING_TASK, "cleaned.csv")
+        featuring = await run_fixed("FeatureEngineer", FEATURE_TASK, "features.csv")
+
+        name = "features.csv"
         columns = ", ".join(pd.read_csv(WORK_DIR / name, nrows=0).columns)
 
-        # Agents 2 and 3: DataAnalyzer and CodeExecutor
+        # DataAnalyzer, Predictor or Visualizer takes turns with CodeExecutor
+        role = choose_specialist(question)
         model_client = get_client()
         try:
-            analyzer = AssistantAgent(
-                "DataAnalyzer",
+            specialist = AssistantAgent(
+                role,
                 model_client=model_client,
-                system_message=SYSTEM_MESSAGE.format(name=name, columns=columns),
+                system_message=(ROLE_MESSAGES[role] + "\n" + COMMON_MESSAGE).format(
+                    name=name, columns=columns
+                ),
             )
             runner = CodeExecutorAgent("CodeExecutor", code_executor=executor)
 
             stop = TextMentionTermination(
-                "TERMINATE", sources=["DataAnalyzer"]
+                "TERMINATE", sources=[role]
             ) | MaxMessageTermination(8)
-            team = RoundRobinGroupChat([analyzer, runner], termination_condition=stop)
+            team = RoundRobinGroupChat([specialist, runner], termination_condition=stop)
 
             result = await team.run(task=question)
             findings = await write_findings(model_client, question, result.messages)
             extra = [findings] if findings else []
-            return [cleaning, *result.messages, *extra]
+            return [loading, cleaning, featuring, *result.messages, *extra]
         finally:
             await model_client.close()
 

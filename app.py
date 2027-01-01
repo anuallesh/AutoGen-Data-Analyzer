@@ -10,13 +10,12 @@ from docx import Document
 from docx.shared import Inches
 
 from chart_editor import edit_chart
-from pdf_loader import load_pdf
-from team import run_question
+from data_loader import load_file
+from team import SPECIALISTS, run_question
 
 
 PROJECT_DIR = Path(__file__).resolve().parent
 WORK_DIR = PROJECT_DIR / "coding"
-DATA_PATH = WORK_DIR / "data.csv"
 CHART_PATH = WORK_DIR / "chart.png"
 CHART_DATA_PATH = WORK_DIR / "chart_data.csv"
 
@@ -49,6 +48,7 @@ for key, default in {
     "dataset_name": "",
     "generated_code": "",
     "code_output": "",
+    "agents_used": "",
 }.items():
     if key not in st.session_state:
         st.session_state[key] = default
@@ -94,24 +94,16 @@ if uploaded_file is not None:
         st.session_state["dataset_name"] = ""
         st.session_state["generated_code"] = ""
         st.session_state["code_output"] = ""
+        st.session_state["agents_used"] = ""
         CHART_PATH.unlink(missing_ok=True)
 
 data_frame = None
 if uploaded_file is not None:
     try:
-        if uploaded_file.name.lower().endswith(".csv"):
-            try:
-                data_frame = pd.read_csv(uploaded_file, encoding="utf-8")
-            except UnicodeDecodeError:
-                uploaded_file.seek(0)
-                data_frame = pd.read_csv(uploaded_file, encoding="latin-1")
-        elif uploaded_file.name.lower().endswith(".pdf"):
-            data_frame = load_pdf(uploaded_file)
-        else:
-            data_frame = pd.read_excel(uploaded_file)
-
         WORK_DIR.mkdir(exist_ok=True)
-        data_frame.to_csv(DATA_PATH, index=False, encoding="utf-8")
+        upload_path = WORK_DIR / f"upload{Path(uploaded_file.name).suffix.lower()}"
+        upload_path.write_bytes(uploaded_file.getvalue())
+        data_frame = load_file(upload_path)
 
         st.subheader("Uploaded data")
         st.write("Columns:", ", ".join(data_frame.columns.astype(str)))
@@ -134,11 +126,11 @@ if st.button("Analyze", disabled=uploaded_file is None or data_frame is None):
 
         try:
             with st.spinner("Analyzing your data..."):
-                messages = asyncio.run(run_question(question.strip(), str(DATA_PATH)))
+                messages = asyncio.run(run_question(question.strip(), str(upload_path)))
 
             code = ""
             for message in messages:
-                if getattr(message, "source", "") == "DataAnalyzer":
+                if getattr(message, "source", "") in SPECIALISTS:
                     match = re.search(
                         r"```python\s*(.*?)```",
                         str(message.content),
@@ -155,7 +147,7 @@ if st.button("Analyze", disabled=uploaded_file is None or data_frame is None):
 
             final_answer = ""
             for message in reversed(messages):
-                if getattr(message, "source", "") == "DataAnalyzer":
+                if getattr(message, "source", "") in SPECIALISTS:
                     final_answer = re.sub(
                         r"```python\s*.*?```",
                         "",
@@ -177,7 +169,7 @@ if st.button("Analyze", disabled=uploaded_file is None or data_frame is None):
 
             st.session_state["chart_data"] = chart_data
             st.session_state["chart_request"] = question.strip()
-            cleaned_path = WORK_DIR / "cleaned.csv"
+            cleaned_path = WORK_DIR / "features.csv"
             st.session_state["raw_data"] = (
                 pd.read_csv(cleaned_path) if cleaned_path.is_file() else None
             )
@@ -189,8 +181,12 @@ if st.button("Analyze", disabled=uploaded_file is None or data_frame is None):
             st.session_state["cleaning_report"] = "\n".join(
                 str(message.content)
                 for message in messages
-                if getattr(message, "source", "") == "DataCleaner"
+                if getattr(message, "source", "")
+                in ("DataLoader", "DataCleaner", "FeatureEngineer")
             ).strip()
+            st.session_state["agents_used"] = " → ".join(
+                dict.fromkeys(m.source for m in messages if m.source != "user")
+            )
             st.session_state["run_id"] += 1
             st.session_state["question"] = question.strip()
             st.session_state["final_answer"] = final_answer
@@ -203,6 +199,9 @@ if st.button("Analyze", disabled=uploaded_file is None or data_frame is None):
             st.error(str(exc))
 
 if st.session_state["final_answer"]:
+    if st.session_state["agents_used"]:
+        st.caption(f"Agents used: {st.session_state['agents_used']}")
+
     st.subheader("Final answer")
     st.write(st.session_state["final_answer"])
 
@@ -211,7 +210,7 @@ if st.session_state["final_answer"]:
         st.markdown(st.session_state["findings"].replace("$", "\\$"))
 
     if st.session_state["cleaning_report"]:
-        with st.expander("Data cleaning"):
+        with st.expander("Data loading, cleaning and features"):
             st.text(st.session_state["cleaning_report"])
 
     with st.expander("Generated code and output"):
