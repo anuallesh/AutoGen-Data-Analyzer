@@ -1,3 +1,7 @@
+"""LEGACY first-week script, not used by the app (run app.py or team.py).
+
+It runs AI-written code with exec() on your own computer, without Docker.
+"""
 import asyncio
 import os
 import re
@@ -7,11 +11,11 @@ from dotenv import load_dotenv
 from autogen_agentchat.agents import AssistantAgent
 from autogen_ext.models.openai import OpenAIChatCompletionClient
 
+from llm import MODEL
 from loader import load_csv, summarize
 from cleaner import clean
 
 
-MODEL = "gemini-3.8-flash"
 GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
 
 project_dir = os.path.dirname(os.path.abspath(__file__))

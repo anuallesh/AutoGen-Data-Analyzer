@@ -5,8 +5,9 @@ from dotenv import load_dotenv
 from autogen_agentchat.agents import AssistantAgent
 from autogen_ext.models.openai import OpenAIChatCompletionClient
 
+from llm import MODEL
 
-MODEL = "gemini-3.8-flash"
+
 GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
 
 project_dir = os.path.dirname(os.path.abspath(__file__))
